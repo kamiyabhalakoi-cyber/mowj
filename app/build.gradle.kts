@@ -20,8 +20,8 @@ android {
         applicationId = "app.mowj"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
         vectorDrawables.useSupportLibrary = true
         buildConfigField("String", "API_BASE", "\"https://api.mowj.app\"")
     }
@@ -63,10 +63,25 @@ android {
 
     packaging {
         resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
+        jniLibs.useLegacyPackaging = false
+        // libXray ships one .so per ABI; keep them uncompressed so they can be
+        // mapped straight from the APK (and so the 34MB arm64 lib loads fast).
+        jniLibs.keepDebugSymbols += setOf("**/libgojni.so")
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
     }
 }
 
 dependencies {
+    // real Xray core (tun inbound, reality, xhttp, everything)
+    implementation(files("libs/libXray.aar"))
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
 

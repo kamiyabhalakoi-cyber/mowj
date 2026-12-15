@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -19,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -29,28 +29,27 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.mowj.data.ServerNode
+import app.mowj.config.Profile
+import app.mowj.config.RoutingMode
+import app.mowj.config.formatBytes
 import app.mowj.ui.components.GlassSurface
 import app.mowj.ui.components.LiquidBackdrop
 import app.mowj.ui.components.LiquidOrb
 import app.mowj.ui.components.TapRing
 import app.mowj.ui.components.Waveform
-import app.mowj.ui.components.WavyEdge
 import app.mowj.ui.theme.Accent
 import app.mowj.ui.theme.LocalMowj
 import app.mowj.ui.theme.MowjFont
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
 
 @Composable
-fun MowjScreen(vm: MowjViewModel) {
+fun MowjScreen(vm: MowjViewModel, requestConsent: () -> Unit) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val p = LocalMowj.current
     val scroll = rememberScrollState()
@@ -73,27 +72,41 @@ fun MowjScreen(vm: MowjViewModel) {
         ) {
             Header(
                 dark = state.dark,
-                onToggleTheme = vm::toggleTheme
+                onToggleTheme = vm::toggleTheme,
+                onOpenConfigs = { vm.showConfigs(true) },
+                profileCount = state.profiles.size
             )
 
             StatusPill(state.state)
 
             OrbBlock(
                 state = state.state,
-                onTap = vm::toggleConnection
+                onTap = {
+                    if (state.state == VpnState.OFFLINE) {
+                        if (state.profiles.isEmpty()) vm.showConfigs(true)
+                        else requestConsent()
+                    } else {
+                        vm.toggleConnection()
+                    }
+                }
             )
 
             WaveBlock(state.state)
 
             StatsRow(state)
 
-            ServerCard(
-                servers = state.servers,
-                selectedId = state.selectedServerId,
-                onSelect = vm::selectServer
+            ActiveProfileCard(
+                active = state.active,
+                count = state.profiles.size,
+                onOpen = { vm.showConfigs(true) }
             )
 
-            QuotaCard(state)
+            RoutingCard(
+                mode = state.routingMode,
+                bypassPrivate = state.bypassPrivate,
+                onMode = vm::setRouting,
+                onBypass = vm::setBypassPrivate
+            )
 
             BottomNav()
 
@@ -101,6 +114,20 @@ fun MowjScreen(vm: MowjViewModel) {
                 current = state.accent,
                 onPick = vm::setAccent
             )
+
+            state.note?.let { msg ->
+                Text(
+                    text = msg,
+                    color = p.primary,
+                    fontFamily = MowjFont,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.clearMessages() }
+                        .padding(vertical = 4.dp)
+                )
+            }
 
             state.error?.let { err ->
                 Text(
@@ -111,10 +138,32 @@ fun MowjScreen(vm: MowjViewModel) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { vm.clearError() }
+                        .clickable { vm.clearMessages() }
                         .padding(vertical = 4.dp)
                 )
             }
+        }
+
+        // the config drawer sits above everything
+        AnimatedVisibility(
+            visible = state.showConfigs,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150))
+        ) {
+            ConfigSheet(
+                profiles = state.profiles,
+                subscriptions = state.subscriptions,
+                activeId = state.activeId,
+                busy = state.busy,
+                error = state.error.orEmpty(),
+                onDismiss = { vm.showConfigs(false) },
+                onImportText = vm::importText,
+                onImportSub = vm::importSubscription,
+                onSelect = vm::selectProfile,
+                onDeleteProfile = vm::deleteProfile,
+                onDeleteSub = vm::deleteSubscription,
+                onRefreshSub = vm::refreshSubscription
+            )
         }
     }
 }
@@ -122,7 +171,12 @@ fun MowjScreen(vm: MowjViewModel) {
 /* ------------------------------- header ------------------------------- */
 
 @Composable
-private fun Header(dark: Boolean, onToggleTheme: () -> Unit) {
+private fun Header(
+    dark: Boolean,
+    onToggleTheme: () -> Unit,
+    onOpenConfigs: () -> Unit,
+    profileCount: Int
+) {
     val p = LocalMowj.current
     Row(
         Modifier.fillMaxWidth(),
@@ -144,7 +198,9 @@ private fun Header(dark: Boolean, onToggleTheme: () -> Unit) {
                 fontSize = 17.sp, color = p.ink
             )
             Text(
-                "شبکهٔ آزاد", fontFamily = MowjFont, fontSize = 10.5.sp, color = p.ink3
+                if (profileCount == 0) "هنوز کانفیگی نیست"
+                else "$profileCount کانفیگ آماده",
+                fontFamily = MowjFont, fontSize = 10.5.sp, color = p.ink3
             )
         }
         Spacer(Modifier.weight(1f))
@@ -152,7 +208,7 @@ private fun Header(dark: Boolean, onToggleTheme: () -> Unit) {
             if (dark) SunIcon(p.ink2) else MoonIcon(p.ink2)
         }
         Spacer(Modifier.width(8.dp))
-        IconChip(onClick = {}) { SlidersIcon(p.ink2) }
+        IconChip(onClick = onOpenConfigs) { SlidersIcon(p.ink2) }
     }
 }
 
@@ -199,32 +255,38 @@ private fun StatusPill(state: VpnState) {
     }
 
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-    Row(
-        Modifier
-            .clip(CircleShape)
-            .background(Brush.verticalGradient(listOf(p.glassTop, p.glassBottom)))
-            .padding(horizontal = 15.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (pulse.value > 0f) {
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(p.glassTop, p.glassBottom)))
+                .padding(horizontal = 15.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (pulse.value > 0f) {
+                    Box(
+                        Modifier
+                            .size((7 + 10 * pulse.value).dp)
+                            .clip(CircleShape)
+                            .background(tint.copy(alpha = 0.25f * (1f - pulse.value)))
+                    )
+                }
                 Box(
                     Modifier
-                        .size((7 + 10 * pulse.value).dp)
+                        .size(7.dp)
                         .clip(CircleShape)
-                        .background(tint.copy(alpha = 0.25f * (1f - pulse.value)))
+                        .background(tint)
                 )
             }
-            Box(
-                Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(tint)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                label,
+                fontFamily = MowjFont,
+                fontSize = 12.sp,
+                color = tint,
+                fontWeight = FontWeight.Medium
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Text(label, fontFamily = MowjFont, fontSize = 12.sp, color = tint, fontWeight = FontWeight.Medium)
-    }
     }
 }
 
@@ -327,9 +389,12 @@ private fun WaveBlock(state: VpnState) {
                 fontFamily = MowjFont, fontSize = 10.sp, color = p.ink3
             )
         }
-        Waveform(state = idx, modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp))
+        Waveform(
+            state = idx,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+        )
     }
 }
 
@@ -338,28 +403,27 @@ private fun WaveBlock(state: VpnState) {
 @Composable
 private fun StatsRow(state: UiState) {
     val p = LocalMowj.current
+    val online = state.state != VpnState.OFFLINE
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         StatCard(
             Modifier.weight(1f),
             label = "پینگ",
-            value = if (state.state == VpnState.OFFLINE) "—" else "${state.pingMs}",
+            value = if (!online) "—" else "${state.pingMs}",
             unit = "ms",
             tint = p.primary
         )
         StatCard(
             Modifier.weight(1f),
-            label = "دانلود",
-            value = if (state.state == VpnState.OFFLINE) "—"
-            else String.format(Locale.US, "%.1f", state.downMbps),
-            unit = "MB/s",
+            label = "دریافت",
+            value = if (!online) "—" else formatBytes(state.downBytes),
+            unit = "",
             tint = p.second
         )
         StatCard(
             Modifier.weight(1f),
-            label = "آپلود",
-            value = if (state.state == VpnState.OFFLINE) "—"
-            else String.format(Locale.US, "%.1f", state.upMbps),
-            unit = "MB/s",
+            label = "ارسال",
+            value = if (!online) "—" else formatBytes(state.upBytes),
+            unit = "",
             tint = p.third
         )
     }
@@ -390,26 +454,88 @@ private fun StatCard(
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     value, fontFamily = MowjFont, fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp, color = p.ink
+                    fontSize = 13.sp, color = p.ink, maxLines = 1
                 )
-                Spacer(Modifier.width(2.dp))
-                Text(unit, fontFamily = MowjFont, fontSize = 9.sp, color = p.ink3)
+                if (unit.isNotBlank()) {
+                    Spacer(Modifier.width(2.dp))
+                    Text(unit, fontFamily = MowjFont, fontSize = 9.sp, color = p.ink3)
+                }
             }
         }
     }
 }
 
-/* ---------------------------- server picker --------------------------- */
+/* --------------------------- active profile ---------------------------- */
 
 @Composable
-private fun ServerCard(
-    servers: List<ServerNode>,
-    selectedId: String,
-    onSelect: (String) -> Unit
+private fun ActiveProfileCard(active: Profile?, count: Int, onOpen: () -> Unit) {
+    val p = LocalMowj.current
+    GlassSurface(Modifier.fillMaxWidth(), radius = 22.dp) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpen)
+                .padding(horizontal = 14.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(p.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                SlidersIcon(p.primary)
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    active?.name?.ifBlank { active.host } ?: "کانفیگی انتخاب نشده",
+                    fontFamily = MowjFont,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.ink,
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (active == null) "برای افزودن لمس کنید"
+                    else "${active.summary} · ${active.endpoint}",
+                    fontFamily = MowjFont,
+                    fontSize = 10.5.sp,
+                    color = p.ink3,
+                    maxLines = 1
+                )
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(p.primary.copy(alpha = 0.15f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    if (count == 0) "افزودن" else "$count",
+                    fontFamily = MowjFont,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = p.primary
+                )
+            }
+        }
+    }
+}
+
+/* ------------------------------- routing ------------------------------- */
+
+@Composable
+private fun RoutingCard(
+    mode: RoutingMode,
+    bypassPrivate: Boolean,
+    onMode: (RoutingMode) -> Unit,
+    onBypass: (Boolean) -> Unit
 ) {
     val p = LocalMowj.current
     var open by remember { mutableStateOf(false) }
-    val selected = servers.firstOrNull { it.id == selectedId }
 
     GlassSurface(Modifier.fillMaxWidth(), radius = 22.dp) {
         Column {
@@ -417,259 +543,177 @@ private fun ServerCard(
                 Modifier
                     .fillMaxWidth()
                     .clickable { open = !open }
-                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "مسیر عبور ترافیک",
+                        fontFamily = MowjFont,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.ink
+                    )
+                    Text(
+                        mode.label + if (bypassPrivate) " · ایران مستقیم" else "",
+                        fontFamily = MowjFont,
+                        fontSize = 10.5.sp,
+                        color = p.ink3,
+                        maxLines = 1
+                    )
+                }
                 Box(
                     Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(14.dp, 17.dp, 13.dp, 16.dp))
-                        .background(Brush.linearGradient(listOf(p.primaryLow, p.primary))),
+                        .rotate(if (open) 180f else 0f)
+                        .size(18.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        selected?.countryCode ?: "··",
-                        fontFamily = MowjFont, fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp, color = Color.White
-                    )
+                    Text("⌄", color = p.ink3, fontSize = 14.sp)
                 }
-                Spacer(Modifier.width(11.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("سرور انتخابی", fontFamily = MowjFont, fontSize = 11.sp, color = p.ink3)
-                    Text(
-                        selected?.let { "${it.city} • ${it.country}" } ?: "در حال بارگذاری",
-                        fontFamily = MowjFont, fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.5.sp, color = p.ink, maxLines = 1
-                    )
-                }
-                SignalBars(selected?.loadPercent ?: 0)
-                Spacer(Modifier.width(4.dp))
-                Box(Modifier.rotate(if (open) 180f else 0f)) { ChevronIcon(p.ink3) }
             }
 
             AnimatedVisibility(
                 visible = open,
-                enter = expandVertically(tween(320)) + fadeIn(tween(220)),
-                exit = shrinkVertically(tween(240)) + fadeOut(tween(160))
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
-                Column {
-                    servers.forEach { s ->
-                        ServerRow(
-                            node = s,
-                            selected = s.id == selectedId,
-                            onClick = {
-                                onSelect(s.id)
-                                open = false
-                            }
-                        )
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                    RoutingMode.entries.forEach { m ->
+                        val sel = m == mode
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (sel) p.primary.copy(alpha = 0.12f) else Color.Transparent)
+                                .clickable { onMode(m) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(if (sel) p.primary else p.ink3.copy(alpha = 0.4f))
+                            )
+                            Spacer(Modifier.width(9.dp))
+                            Text(
+                                m.label,
+                                fontFamily = MowjFont,
+                                fontSize = 12.sp,
+                                color = if (sel) p.ink else p.ink2
+                            )
+                        }
                     }
+
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onBypass(!bypassPrivate) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier
+                                .size(34.dp, 20.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (bypassPrivate) p.primary.copy(alpha = 0.85f) else p.ink3.copy(alpha = 0.3f)),
+                            contentAlignment = if (bypassPrivate) Alignment.CenterEnd else Alignment.CenterStart
+                        ) {
+                            Box(
+                                Modifier
+                                    .padding(horizontal = 2.5.dp)
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Column {
+                            Text(
+                                "سایت‌های ایران مستقیم",
+                                fontFamily = MowjFont,
+                                fontSize = 12.sp,
+                                color = p.ink2
+                            )
+                            Text(
+                                "domain:ir و geoip:ir از تانل رد شوند",
+                                fontFamily = MowjFont,
+                                fontSize = 9.5.sp,
+                                color = p.ink3
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                 }
             }
         }
     }
 }
 
-@Composable
-private fun ServerRow(node: ServerNode, selected: Boolean, onClick: () -> Unit) {
-    val p = LocalMowj.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            Modifier
-                .size(26.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(
-                    if (selected) Brush.linearGradient(listOf(p.primaryLow, p.primary))
-                    else Brush.verticalGradient(listOf(p.glassTop, p.glassBottom))
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                node.countryCode, fontFamily = MowjFont, fontSize = 9.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (selected) Color.White else p.ink2
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            "${node.city} • ${node.country}",
-            fontFamily = MowjFont, fontSize = 12.5.sp,
-            color = if (selected) p.primary else p.ink2,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            "${node.latencyMs}ms",
-            fontFamily = MowjFont, fontSize = 10.5.sp,
-            color = if (selected) p.primary else p.ink3
-        )
-    }
-}
-
-@Composable
-private fun SignalBars(loadPercent: Int) {
-    val p = LocalMowj.current
-    Row(
-        Modifier.height(16.dp),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp)
-    ) {
-        val heights = listOf(5, 9, 13, 16)
-        heights.forEachIndexed { i, h ->
-            val active = loadPercent > i * 25
-            Box(
-                Modifier
-                    .width(3.dp)
-                    .height(h.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(p.primary.copy(alpha = if (active) 0.35f + i * 0.18f else 0.15f))
-            )
-        }
-    }
-}
-
-/* -------------------------------- quota ------------------------------- */
-
-@Composable
-private fun QuotaCard(state: UiState) {
-    val p = LocalMowj.current
-    val quota = if (state.quotaBytes > 0) state.quotaBytes else 10L * 1024 * 1024 * 1024
-    val ratio = (state.usedBytes.toFloat() / quota).coerceIn(0f, 1f)
-
-    GlassSurface(Modifier.fillMaxWidth(), radius = 20.dp) {
-        Column(Modifier.padding(14.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("مصرف امروز", fontFamily = MowjFont, fontSize = 11.sp, color = p.ink3)
-                Text(
-                    "${fmtBytes(state.usedBytes)} از ${fmtBytes(quota)}",
-                    fontFamily = MowjFont, fontSize = 11.sp, color = p.ink2
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(CircleShape)
-                    .background(p.ink3.copy(alpha = 0.15f))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(ratio.coerceAtLeast(0.02f))
-                        .clip(CircleShape)
-                        .background(Brush.horizontalGradient(listOf(p.primaryLow, p.primaryHigh, p.second)))
-                )
-            }
-        }
-    }
-}
-
-private fun fmtBytes(b: Long): String {
-    if (b <= 0) return "0 MB"
-    val gb = b / (1024.0 * 1024.0 * 1024.0)
-    if (gb >= 1) return String.format(Locale.US, "%.2f GB", gb)
-    return String.format(Locale.US, "%.0f MB", b / (1024.0 * 1024.0))
-}
-
-/* ------------------------------ bottom nav ---------------------------- */
+/* ------------------------------- bottom nav ---------------------------- */
 
 @Composable
 private fun BottomNav() {
     val p = LocalMowj.current
-    var selected by remember { mutableIntStateOf(0) }
-    val labels = listOf("خانه", "سرورها", "آمار", "تنظیمات")
-    val phase = rememberWavePhaseFor(9_000)
-    val animPos = remember { Animatable(0f) }
-    LaunchedEffect(selected) {
-        animPos.animateTo(selected.toFloat(), spring(dampingRatio = 0.72f, stiffness = 300f))
-    }
-
-    GlassSurface(Modifier.fillMaxWidth(), radius = 26.dp) {
-        BoxWithConstraints(Modifier.padding(6.dp)) {
-            val itemW = maxWidth / 4
-            Box(
-                Modifier
-                    .offset(x = itemW * animPos.value)
-                    .width(itemW)
-                    .height(52.dp)
-            ) {
-                WavyEdge(phase = phase, selected = true, modifier = Modifier.fillMaxSize(), amplitudeDp = 1.8f)
-            }
-            Row(Modifier.fillMaxWidth()) {
-                labels.forEachIndexed { i, label ->
-                    Column(
-                        Modifier
-                            .width(itemW)
-                            .height(52.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { selected = i },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        NavIcon(i, if (i == selected) p.primary else p.ink3)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            label, fontFamily = MowjFont, fontSize = 9.5.sp,
-                            color = if (i == selected) p.primary else p.ink3,
-                            fontWeight = if (i == selected) FontWeight.SemiBold else FontWeight.Normal
-                        )
-                    }
-                }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        listOf("سرعت", "کانفیگ", "تنظیمات").forEachIndexed { i, label ->
+            val sel = i == 0
+            GlassSurface(Modifier.weight(1f), radius = 16.dp) {
+                Text(
+                    label,
+                    fontFamily = MowjFont,
+                    fontSize = 11.sp,
+                    color = if (sel) p.primary else p.ink3,
+                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 11.dp)
+                )
             }
         }
     }
 }
 
-@Composable
-private fun rememberWavePhaseFor(period: Int): Float =
-    app.mowj.ui.components.rememberWavePhase(period, "nav")
-
-/* ----------------------------- accent row ----------------------------- */
+/* ------------------------------- accents ------------------------------- */
 
 @Composable
 private fun AccentRow(current: Accent, onPick: (Accent) -> Unit) {
     val p = LocalMowj.current
     Row(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
     ) {
-        Text("رنگ شاد", fontFamily = MowjFont, fontSize = 10.sp, color = p.ink3)
-        Spacer(Modifier.width(10.dp))
         Accent.entries.forEach { a ->
-            val tint = remember(a, p) { accentSwatch(a, p.isDark) }
+            val sel = a == current
+            val tint = when (a) {
+                Accent.TEAL -> Color(0xFF0FA98B)
+                Accent.LIME -> Color(0xFF6FB918)
+                Accent.MANGO -> Color(0xFFF0951B)
+                Accent.MAGENTA -> Color(0xFFE7478F)
+                Accent.BLUE -> Color(0xFF2E7BE8)
+            }
             Box(
                 Modifier
-                    .padding(horizontal = 4.dp)
-                    .size(if (a == current) 20.dp else 18.dp)
+                    .size(if (sel) 26.dp else 22.dp)
                     .clip(CircleShape)
                     .background(tint)
-                    .clickable { onPick(a) },
-                contentAlignment = Alignment.Center
-            ) {
-                if (a == current) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.92f))
+                    .border(
+                        width = if (sel) 2.dp else 0.dp,
+                        color = if (sel) p.glassLine else Color.Transparent,
+                        shape = CircleShape
                     )
-                }
-            }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onPick(a) }
+            )
         }
     }
 }
 
-private fun accentSwatch(a: Accent, dark: Boolean): Color {
-    val shift = a.hue - 168f
-    val hsv = floatArrayOf(((168f + shift) % 360f + 360f) % 360f, 0.78f, if (dark) 0.85f else 0.62f)
-    return Color(android.graphics.Color.HSVToColor(hsv))
-}
