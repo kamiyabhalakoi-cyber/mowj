@@ -53,6 +53,7 @@ fun MowjScreen(vm: MowjViewModel, requestConsent: () -> Unit) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val p = LocalMowj.current
     val scroll = rememberScrollState()
+    var tab by remember { mutableIntStateOf(0) }
 
     // refresh the traffic counters once a second while the tunnel is up
     LaunchedEffect(state.state) {
@@ -118,12 +119,61 @@ fun MowjScreen(vm: MowjViewModel, requestConsent: () -> Unit) {
                 onBypass = vm::setBypassPrivate
             )
 
-            BottomNav()
+            BottomNav(tab = tab, onTab = { tab = it })
 
-            AccentRow(
-                current = state.accent,
-                onPick = vm::setAccent
-            )
+            if (tab == 0) {
+                AccentRow(
+                    current = state.accent,
+                    onPick = vm::setAccent
+                )
+            } else if (tab == 1) {
+                // configs tab: the drawer already holds everything, so this
+                // just offers a direct way in
+                GlassSurface(Modifier.fillMaxWidth(), radius = 20.dp) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            "کانفیگ‌ها",
+                            fontFamily = MowjFont,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = p.ink
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "${state.profiles.size} نود · ${state.subscriptions.size} اشتراک",
+                            fontFamily = MowjFont,
+                            fontSize = 10.5.sp,
+                            color = p.ink3
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.primary.copy(alpha = 0.14f))
+                                .clickable { vm.showConfigs(true) }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "مدیریت کانفیگ‌ها",
+                                fontFamily = MowjFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.primary
+                            )
+                        }
+                    }
+                }
+            } else {
+                SettingsCard(
+                    dark = state.dark,
+                    onToggleTheme = vm::toggleTheme,
+                    routingMode = state.routingMode,
+                    bypassPrivate = state.bypassPrivate,
+                    onBypass = vm::setBypassPrivate
+                )
+            }
 
             state.note?.let { msg ->
                 Text(
@@ -665,14 +715,14 @@ private fun RoutingCard(
 /* ------------------------------- bottom nav ---------------------------- */
 
 @Composable
-private fun BottomNav() {
+private fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
     val p = LocalMowj.current
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         listOf("سرعت", "کانفیگ", "تنظیمات").forEachIndexed { i, label ->
-            val sel = i == 0
+            val sel = i == tab
             GlassSurface(Modifier.weight(1f), radius = 16.dp) {
                 Text(
                     label,
@@ -683,9 +733,126 @@ private fun BottomNav() {
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { onTab(i) }
                         .padding(vertical = 11.dp)
                 )
             }
+        }
+    }
+}
+
+/* ------------------------------- settings ------------------------------- */
+
+@Composable
+private fun SettingsCard(
+    dark: Boolean,
+    onToggleTheme: () -> Unit,
+    routingMode: RoutingMode,
+    bypassPrivate: Boolean,
+    onBypass: (Boolean) -> Unit
+) {
+    val p = LocalMowj.current
+    GlassSurface(Modifier.fillMaxWidth(), radius = 20.dp) {
+        Column(Modifier.padding(14.dp)) {
+            Text(
+                "تنظیمات",
+                fontFamily = MowjFont,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = p.ink
+            )
+            Spacer(Modifier.height(10.dp))
+
+            // theme
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onToggleTheme
+                    )
+                    .padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (dark) "تم تیره" else "تم روشن",
+                    fontFamily = MowjFont,
+                    fontSize = 12.sp,
+                    color = p.ink2,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    Modifier
+                        .size(34.dp, 20.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (dark) p.primary.copy(alpha = 0.85f) else p.ink3.copy(alpha = 0.3f)),
+                    contentAlignment = if (dark) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = 2.5.dp)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
+            }
+
+            // iran bypass
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onBypass(!bypassPrivate) }
+                    .padding(vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "سایت‌های ایران مستقیم",
+                        fontFamily = MowjFont,
+                        fontSize = 12.sp,
+                        color = p.ink2
+                    )
+                    Text(
+                        routingMode.label,
+                        fontFamily = MowjFont,
+                        fontSize = 9.5.sp,
+                        color = p.ink3
+                    )
+                }
+                Box(
+                    Modifier
+                        .size(34.dp, 20.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (bypassPrivate) p.primary.copy(alpha = 0.85f) else p.ink3.copy(alpha = 0.3f)),
+                    contentAlignment = if (bypassPrivate) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
+                    Box(
+                        Modifier
+                            .padding(horizontal = 2.5.dp)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "مَوج ۱.۱.۰ · هستهٔ Xray 26.11.9",
+                fontFamily = MowjFont,
+                fontSize = 9.5.sp,
+                color = p.ink3
+            )
         }
     }
 }
