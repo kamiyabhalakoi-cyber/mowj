@@ -103,7 +103,6 @@ class MowjVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
             }
-            runCatching { builder.setBlocking(true) }
 
             val pfd = builder.establish() ?: throw IllegalStateException("ساخت رابط VPN ناموفق بود")
             tun = pfd
