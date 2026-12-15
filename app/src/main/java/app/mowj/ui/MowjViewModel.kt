@@ -306,6 +306,14 @@ class MowjViewModel(app: Application) : AndroidViewModel(app) {
         if (_ui.value.state != VpnState.ONLINE) return
         if (!MowjVpnService.running) {
             _ui.update { it.copy(state = VpnState.OFFLINE, error = "اتصال قطع شد") }
+            return
+        }
+        _ui.update {
+            it.copy(
+                downBytes = MowjVpnService.rxBytes,
+                upBytes = MowjVpnService.txBytes,
+                pingMs = MowjVpnService.pingMs
+            )
         }
     }
 

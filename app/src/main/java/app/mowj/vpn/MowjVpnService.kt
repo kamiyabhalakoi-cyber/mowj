@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.TrafficStats
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -49,10 +50,12 @@ class MowjVpnService : VpnService() {
         /** stats surfaced to the UI */
         @Volatile var rxBytes: Long = 0L
         @Volatile var txBytes: Long = 0L
+        @Volatile var pingMs: Int = 0
         @Volatile var connectedSince: Long = 0L
     }
 
     private var tun: ParcelFileDescriptor? = null
+    private var activeProfile: app.mowj.config.Profile? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var statsJob: Job? = null
 
@@ -129,6 +132,7 @@ class MowjVpnService : VpnService() {
                 throw IllegalStateException(extractError(resp))
             }
 
+            activeProfile = profile
             running = true
             connectedSince = System.currentTimeMillis()
             lastError = ""
@@ -145,8 +149,29 @@ class MowjVpnService : VpnService() {
 
     private fun startStats() {
         statsJob?.cancel()
+        val uid = applicationInfo.uid
+        val host = activeProfile?.host
+        val port = activeProfile?.port ?: 0
         statsJob = scope.launch {
             while (running) {
+                runCatching {
+                    // Real counters for every socket the tunnel carries, read
+                    // from the kernel — not a guess.
+                    rxBytes = TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+                    txBytes = TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+                }
+                runCatching {
+                    if (!host.isNullOrBlank() && port in 1..65535) {
+                        val t0 = System.nanoTime()
+                        val ok = java.net.Socket().use { s ->
+                            s.connect(java.net.InetSocketAddress(host, port), 1500)
+                            true
+                        }
+                        if (ok) {
+                            pingMs = ((System.nanoTime() - t0) / 1_000_000).toInt()
+                        }
+                    }
+                }
                 runCatching {
                     val st = LibXray.invoke(
                         """{"apiVersion":3,"method":"getXrayState","payload":{}}"""

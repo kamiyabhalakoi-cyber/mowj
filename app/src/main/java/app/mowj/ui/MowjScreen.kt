@@ -54,6 +54,16 @@ fun MowjScreen(vm: MowjViewModel, requestConsent: () -> Unit) {
     val p = LocalMowj.current
     val scroll = rememberScrollState()
 
+    // refresh the traffic counters once a second while the tunnel is up
+    LaunchedEffect(state.state) {
+        if (state.state == VpnState.ONLINE) {
+            while (true) {
+                vm.tickStats()
+                kotlinx.coroutines.delay(1_000)
+            }
+        }
+    }
+
     Box(
         Modifier
             .fillMaxSize()
